@@ -656,7 +656,7 @@ async def _get_ready_ghunt_creds(client: httpx.AsyncClient, raw_input: str):
 
 
 async def test_ghunt_credentials(raw_input: str) -> Dict[str, Any]:
-    """Validate GHunt credentials against Google without raising."""
+    """Validate GHunt credentials and return upgraded creds.m base64 if oauth_token was exchanged."""
     try:
         from ghunt.helpers.auth import check_cookies
     except ImportError:
@@ -666,12 +666,30 @@ async def test_ghunt_credentials(raw_input: str) -> Dict[str, Any]:
         async with httpx.AsyncClient(timeout=12.0, follow_redirects=True) as client:
             creds = await _get_ready_ghunt_creds(client, raw_input)
             valid = await check_cookies(client, creds.cookies)
+            loaded = bool(creds.are_creds_loaded())
+            upgraded_b64 = None
+            if creds.android.master_token:
+                payload = {
+                    "cookies": creds.cookies,
+                    "osids": creds.osids,
+                    "android": {
+                        "master_token": creds.android.master_token,
+                        "authorization_tokens": creds.android.authorization_tokens,
+                    },
+                }
+                upgraded_b64 = base64.b64encode(json.dumps(payload).encode("utf-8")).decode("utf-8")
+            ok = bool(valid and loaded)
             return {
-                "ok": bool(valid),
+                "ok": ok,
                 "has_cookies": bool(creds.cookies),
                 "has_osids": bool(creds.osids),
                 "has_master_token": bool(creds.android.master_token),
-                "message": "GHunt Google session is valid and active." if valid else "Google cookies appear expired or invalid.",
+                "upgraded_creds_m": upgraded_b64,
+                "message": (
+                    "GHunt Master Token & session active! Upgraded creds.m placed in box — save & also set GHUNT_CREDS_JSON on Render."
+                    if ok
+                    else "Session incomplete (oauth_token likely expired before exchange). Export a fresh one from GHunt Companion and click Test immediately."
+                ),
             }
     except Exception as e:
         return {"ok": False, "error": f"{type(e).__name__}: {e}"}

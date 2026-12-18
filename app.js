@@ -750,6 +750,11 @@ document.addEventListener("DOMContentLoaded", () => {
         body: JSON.stringify({ creds })
       });
       const d = await r.json();
+      if (d.upgraded_creds_m) {
+        document.getElementById("ghuntCredsInput").value = d.upgraded_creds_m;
+        const cur = getSettings();
+        localStorage.setItem(LS_SETTINGS, JSON.stringify({ ...cur, ghuntCreds: d.upgraded_creds_m }));
+      }
       msg.textContent = d.ok ? d.message : (d.message || d.error || "GHunt session invalid.");
       msg.style.color = d.ok ? "#6ee7b7" : "#fca5a5";
     } catch (e) {
