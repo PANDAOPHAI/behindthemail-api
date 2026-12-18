@@ -9,7 +9,7 @@ from typing import Any, Dict, Optional
 import openpyxl
 from fastapi import FastAPI, Header, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, ORJSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, ORJSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
 from osint_engine import stream_investigation
@@ -19,11 +19,12 @@ BASE_DIR = Path(__file__).resolve().parent
 
 app = FastAPI(
     title="BehindTheMail OSINT API",
-    version="2.0.0",
+    description="Real-time Reverse Email OSINT & Digital Footprint Intelligence JSON & SSE API",
+    version="2.1.0",
     default_response_class=ORJSONResponse,
 )
 
-# Open CORS so our Hugging Face Static Space can stream directly from Render.com
+# Open CORS so Hugging Face Static Space and any external website/client can call the API directly
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -39,14 +40,87 @@ class LookupBody(BaseModel):
     normalize_gmail: bool = Field(default=False)
 
 
+async def _run_sync_lookup(
+    email: str,
+    mode: str,
+    normalize_gmail: bool,
+    gemini_key: Optional[str] = None,
+    ghunt_creds: Optional[str] = None,
+) -> Dict[str, Any]:
+    clean_mode = mode if mode in {"quick", "standard", "deep"} else "standard"
+    final_data: Dict[str, Any] = {}
+    async for ev in stream_investigation(
+        email,
+        mode=clean_mode,
+        normalize_gmail=normalize_gmail,
+        gemini_key=gemini_key,
+        ghunt_creds=ghunt_creds,
+    ):
+        if ev["event"] == "error":
+            raise HTTPException(status_code=400, detail=ev["data"]["message"])
+        if ev["event"] == "complete":
+            final_data = ev["data"]
+    return final_data
+
+
 @app.get("/api/v1/health")
+@app.get("/api/health")
 async def health() -> Dict[str, Any]:
     return {
         "status": "ok",
         "service": "BehindTheMail OSINT Backend",
+        "version": "2.1.0",
         "ghunt_configured": bool(os.getenv("GHUNT_CREDS_JSON", "").strip()),
         "gemini_configured": bool(os.getenv("GEMINI_API_KEY", "").strip()),
+        "endpoints": {
+            "direct_json_get": "/api/lookup?email=user@example.com&mode=standard",
+            "quick_json_get": "/api/lookup/quick?email=user@example.com",
+            "json_post": "/api/v1/lookup",
+            "sse_stream": "/api/v1/lookup/stream?email=user@example.com&mode=standard",
+            "swagger_docs": "/docs",
+        },
     }
+
+
+@app.get("/api/lookup")
+@app.get("/api/v1/lookup")
+async def lookup_get(
+    email: str = Query(..., min_length=3, max_length=254, description="Target email address"),
+    mode: str = Query(default="standard", description="quick | standard | deep"),
+    normalize_gmail: bool = Query(default=False, description="Normalize Gmail dots and +tag"),
+    pretty: bool = Query(default=False, description="Pretty-print JSON output"),
+    x_gemini_key: Optional[str] = Header(default=None),
+    x_ghunt_creds: Optional[str] = Header(default=None),
+):
+    """Direct GET JSON endpoint — call from browser, curl, fetch, Python, n8n, or any app."""
+    data = await _run_sync_lookup(
+        email=email,
+        mode=mode,
+        normalize_gmail=normalize_gmail,
+        gemini_key=x_gemini_key,
+        ghunt_creds=x_ghunt_creds,
+    )
+    if pretty:
+        return Response(content=json.dumps(data, indent=2, ensure_ascii=False), media_type="application/json")
+    return data
+
+
+@app.get("/api/lookup/quick")
+@app.get("/api/v1/lookup/quick")
+async def lookup_quick_get(
+    email: str = Query(..., min_length=3, max_length=254),
+    normalize_gmail: bool = Query(default=False),
+    x_gemini_key: Optional[str] = Header(default=None),
+    x_ghunt_creds: Optional[str] = Header(default=None),
+):
+    """Fast (~1-2s) JSON endpoint running direct OSINT modules (without 80+ Holehe checks)."""
+    return await _run_sync_lookup(
+        email=email,
+        mode="quick",
+        normalize_gmail=normalize_gmail,
+        gemini_key=x_gemini_key,
+        ghunt_creds=x_ghunt_creds,
+    )
 
 
 @app.get("/api/v1/lookup/stream")
@@ -55,12 +129,19 @@ async def lookup_stream(
     mode: str = Query(default="standard"),
     normalize_gmail: bool = Query(default=False),
     gemini_key: Optional[str] = Query(default=None),
+    ghunt_creds: Optional[str] = Query(default=None),
 ):
     if mode not in {"quick", "standard", "deep"}:
         mode = "standard"
 
     async def event_gen():
-        async for ev in stream_investigation(email, mode=mode, normalize_gmail=normalize_gmail, gemini_key=gemini_key):
+        async for ev in stream_investigation(
+            email,
+            mode=mode,
+            normalize_gmail=normalize_gmail,
+            gemini_key=gemini_key,
+            ghunt_creds=ghunt_creds,
+        ):
             payload = json.dumps(ev["data"], ensure_ascii=False)
             yield f"event: {ev['event']}\ndata: {payload}\n\n"
 
@@ -76,20 +157,19 @@ async def lookup_stream(
 
 
 @app.post("/api/v1/lookup")
-async def lookup_json(body: LookupBody, x_gemini_key: Optional[str] = Header(default=None)):
-    mode = body.mode if body.mode in {"quick", "standard", "deep"} else "standard"
-    final_data: Dict[str, Any] = {}
-    async for ev in stream_investigation(
-        body.email,
-        mode=mode,
+@app.post("/api/lookup")
+async def lookup_json(
+    body: LookupBody,
+    x_gemini_key: Optional[str] = Header(default=None),
+    x_ghunt_creds: Optional[str] = Header(default=None),
+):
+    return await _run_sync_lookup(
+        email=body.email,
+        mode=body.mode,
         normalize_gmail=body.normalize_gmail,
         gemini_key=x_gemini_key,
-    ):
-        if ev["event"] == "error":
-            raise HTTPException(status_code=400, detail=ev["data"]["message"])
-        if ev["event"] == "complete":
-            final_data = ev["data"]
-    return final_data
+        ghunt_creds=x_ghunt_creds,
+    )
 
 
 @app.post("/api/v1/export/xlsx")

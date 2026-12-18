@@ -121,7 +121,7 @@ STANDARD_CATS = {
     "crm", "jobs",
 }
 
-SKIP_HOLEHE = {"github", "gravatar"}  # Handled with dedicated deeper modules
+SKIP_HOLEHE = {"github", "gravatar", "adobe"}  # Handled with dedicated deeper modules
 
 UA_BROWSER = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -432,15 +432,21 @@ async def check_github(client: httpx.AsyncClient, email: str) -> Dict[str, Any]:
                     method = "commit_majority_correlation"
 
         if login:
-            r_prof, r_evt = await asyncio.gather(
+            r_prof, r_evt, r_repos = await asyncio.gather(
                 client.get(f"https://api.github.com/users/{quote(login)}", headers=headers, timeout=5.5),
                 client.get(f"https://api.github.com/users/{quote(login)}/events/public", params={"per_page": 1}, headers=headers, timeout=5.5),
+                client.get(f"https://api.github.com/users/{quote(login)}/repos", params={"sort": "pushed", "per_page": 1}, headers=headers, timeout=5.5),
             )
             if r_prof.status_code == 200:
                 u = r_prof.json()
-                last_active = None
+                candidates = []
                 if r_evt.status_code == 200 and isinstance(r_evt.json(), list) and r_evt.json():
-                    last_active = (r_evt.json()[0].get("created_at") or "")[:10]
+                    candidates.append((r_evt.json()[0].get("created_at") or "")[:10])
+                if r_repos.status_code == 200 and isinstance(r_repos.json(), list) and r_repos.json():
+                    candidates.append((r_repos.json()[0].get("pushed_at") or "")[:10])
+                if u.get("updated_at"):
+                    candidates.append(str(u.get("updated_at"))[:10])
+                last_active = max((c for c in candidates if c), default=None)
                 return {
                     "source": "GitHub",
                     "category": "Developer",
@@ -532,9 +538,44 @@ async def check_microsoft(client: httpx.AsyncClient, email: str) -> Dict[str, An
     return {"source": "Microsoft / Teams", "category": "Work", "found": False}
 
 
-async def check_ghunt_google(client: httpx.AsyncClient, email: str) -> Dict[str, Any]:
-    """Use GHunt PeoplePaHttp if GHUNT_CREDS_JSON is configured; otherwise fallback to Holehe Google presence."""
-    creds_env = os.getenv("GHUNT_CREDS_JSON", "").strip()
+async def check_adobe(client: httpx.AsyncClient, email: str) -> Dict[str, Any]:
+    try:
+        r = await client.post(
+            "https://auth.services.adobe.com/signin/v2/users/accounts",
+            json={"username": email},
+            headers={"X-IMS-CLIENTID": "adobedotcom2", "User-Agent": UA_BROWSER, "Content-Type": "application/json"},
+            timeout=6.0,
+        )
+        if r.status_code == 200 and isinstance(r.json(), list) and r.json():
+            acc = r.json()[0]
+            acc_type = "Personal" if acc.get("type") == "individual" else str(acc.get("type") or "Account").title()
+            status = (acc.get("status") or {}).get("code") or "active"
+            methods = [m.get("id") for m in (acc.get("authenticationMethods") or []) if m.get("id")]
+            images = acc.get("images") or {}
+            avatar = images.get("276") or images.get("230") or images.get("138") or images.get("100") or images.get("50")
+            # Ignore Adobe's generic default placeholder URL in main avatar priority, keep in card
+            is_default_img = bool(avatar and "/default/" in avatar)
+            return {
+                "source": "Adobe",
+                "category": "Software",
+                "found": True,
+                "url": "https://account.adobe.com",
+                "avatar": None if is_default_img else avatar,
+                "extra": {
+                    "accountType": acc_type,
+                    "accountStatus": status.title(),
+                    "signInMethods": ", ".join(methods) if methods else None,
+                    "hasCustomAvatar": not is_default_img,
+                },
+            }
+    except Exception:
+        pass
+    return {"source": "Adobe", "category": "Software", "found": False}
+
+
+async def check_ghunt_google(client: httpx.AsyncClient, email: str, ghunt_creds_override: Optional[str] = None) -> Dict[str, Any]:
+    """Use GHunt PeoplePaHttp if GHUNT_CREDS_JSON is configured; otherwise fallback to Holehe/gxlu."""
+    creds_env = (ghunt_creds_override or os.getenv("GHUNT_CREDS_JSON", "")).strip()
     if creds_env:
         try:
             from ghunt.apis.peoplepa import PeoplePaHttp
@@ -585,7 +626,7 @@ async def check_ghunt_google(client: httpx.AsyncClient, email: str) -> Dict[str,
         except Exception:
             pass
 
-    # Passive fallback via Holehe Google module
+    # Passive fallback via Holehe Google module + Gmail domain signal
     try:
         import holehe.modules.mails.google as g_mod
         out: list = []
@@ -597,11 +638,21 @@ async def check_ghunt_google(client: httpx.AsyncClient, email: str) -> Dict[str,
                 "found": True,
                 "extra": {
                     "accountStatus": "Google Account Active",
-                    "note": "Set GHUNT_CREDS_JSON in Render env for Gaia ID & Maps Reviews",
+                    "note": "Add GHUNT_CREDS_JSON for Google Profile Photo, Name, Gaia ID & Maps Reviews",
                 },
             }
     except Exception:
         pass
+    if email.lower().endswith(("@gmail.com", "@googlemail.com")):
+        return {
+            "source": "Google",
+            "category": "Social",
+            "found": True,
+            "extra": {
+                "accountStatus": "Gmail Domain Active (GHunt Creds Required for Photo/Name)",
+                "note": "Set GHUNT_CREDS_JSON in Render Env or API & Settings to fetch Google photo, name & Last Active",
+            },
+        }
     return {"source": "Google", "category": "Social", "found": False}
 
 
@@ -990,6 +1041,7 @@ async def stream_investigation(
     mode: str = "standard",
     normalize_gmail: bool = False,
     gemini_key: Optional[str] = None,
+    ghunt_creds: Optional[str] = None,
 ) -> AsyncGenerator[Dict[str, Any], None]:
     ok, cleaned = validate_email(email)
     if not ok:
@@ -1012,7 +1064,8 @@ async def stream_investigation(
             "GitHub": asyncio.create_task(check_github(client, target)),
             "GitLab": asyncio.create_task(check_gitlab(client, target)),
             "Microsoft": asyncio.create_task(check_microsoft(client, target)),
-            "Google": asyncio.create_task(check_ghunt_google(client, target)),
+            "Adobe": asyncio.create_task(check_adobe(client, target)),
+            "Google": asyncio.create_task(check_ghunt_google(client, target, ghunt_creds_override=ghunt_creds)),
             "Duolingo": asyncio.create_task(check_duolingo(client, target)),
             "Proton PGP": asyncio.create_task(check_proton_pgp(client, target)),
             "OpenPGP": asyncio.create_task(check_openpgp(client, target)),

@@ -55,6 +55,7 @@ function streamViaBackend(backendBase, email, mode, normalizeGmail, onEvent) {
       normalize_gmail: String(Boolean(normalizeGmail)),
     });
     if (s.geminiKey) params.set("gemini_key", s.geminiKey);
+    if (s.ghuntCreds) params.set("ghunt_creds", s.ghuntCreds);
 
     const es = new EventSource(`${backendBase}/api/v1/lookup/stream?${params.toString()}`);
     let settled = false;
@@ -581,6 +582,11 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   // Exports
+  document.getElementById("openApiJsonBtn").addEventListener("click", () => {
+    if (!currentResult) return;
+    const base = getBackendBase() || "https://behindthemail-api.onrender.com";
+    window.open(`${base}/api/lookup?email=${encodeURIComponent(currentResult.email)}&mode=${encodeURIComponent(currentResult.mode || "standard")}&pretty=true`, "_blank", "noopener");
+  });
   document.getElementById("exportPdfBtn").addEventListener("click", () => window.print());
   document.getElementById("exportJsonBtn").addEventListener("click", () => {
     if (!currentResult) return;
@@ -696,14 +702,24 @@ document.addEventListener("DOMContentLoaded", () => {
   const s = getSettings();
   document.getElementById("backendUrlInput").value = s.backendUrl || getBackendBase();
   document.getElementById("geminiKeyInput").value = s.geminiKey || "";
+  document.getElementById("ghuntCredsInput").value = s.ghuntCreds || "";
   document.getElementById("settingsForm").addEventListener("submit", e => {
     e.preventDefault();
     localStorage.setItem(LS_SETTINGS, JSON.stringify({
       backendUrl: document.getElementById("backendUrlInput").value.trim(),
       geminiKey: document.getElementById("geminiKeyInput").value.trim(),
+      ghuntCreds: document.getElementById("ghuntCredsInput").value.trim(),
     }));
     const msg = document.getElementById("settingsSavedMsg");
     msg.textContent = "Settings saved locally.";
+    msg.style.color = "#6ee7b7";
+  });
+  document.getElementById("copyCurlBtn").addEventListener("click", async () => {
+    const base = getBackendBase() || "https://behindthemail-api.onrender.com";
+    const cmd = `curl -s "${base}/api/lookup?email=rajendrakantha@gmail.com&pretty=true"`;
+    try { await navigator.clipboard.writeText(cmd); } catch {}
+    const msg = document.getElementById("settingsSavedMsg");
+    msg.textContent = `Copied: ${cmd}`;
     msg.style.color = "#6ee7b7";
   });
   document.getElementById("testBackendBtn").addEventListener("click", async () => {

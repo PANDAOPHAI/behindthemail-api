@@ -159,6 +159,7 @@
             <button class="subtab" data-subtab="pivots">Handle Pivots <span class="pill-cnt" id="tabPivotCnt">0</span></button>
           </div>
           <div class="export-actions">
+            <button type="button" class="btn-secondary" id="openApiJsonBtn">API JSON</button>
             <button type="button" class="btn-secondary" id="exportPdfBtn">PDF / Print</button>
             <button type="button" class="btn-secondary" id="exportXlsxBtn">Excel (.xlsx)</button>
             <button type="button" class="btn-secondary" id="exportCsvBtn">CSV</button>
@@ -371,6 +372,10 @@
               <span>Gemini API Key (optional, enables LLM-authored intelligence briefs)</span>
               <input type="password" id="geminiKeyInput" placeholder="AIza..." />
             </label>
+            <label>
+              <span>GHunt Creds JSON or Base64 (optional — unlocks Google Profile Photo, Name, Gaia ID &amp; Maps Reviews)</span>
+              <textarea id="ghuntCredsInput" rows="3" placeholder="Paste ghunt creds.json or base64 (or set GHUNT_CREDS_JSON in Render Env)"></textarea>
+            </label>
             <div style="display:flex; gap:10px; align-items:center;">
               <button type="submit" class="btn-primary">Save Settings</button>
               <button type="button" class="btn-secondary" id="testBackendBtn">Test Backend</button>
@@ -380,14 +385,20 @@
         </div>
 
         <div class="card">
-          <h2>GHunt &amp; Holehe Engine Notes</h2>
-          <ul class="bullet-list">
-            <li><strong>Holehe (120+ Sites):</strong> Runs passively on the Render.com FastAPI backend across Dropbox, Spotify, Amazon, WordPress, Adobe, Twitter/X, Instagram, Discord, etc.</li>
-            <li><strong>Microsoft / Teams:</strong> Live `GetCredentialType` lookup reveals Personal vs Work/M365, tenant branding, and SSO posture.</li>
-            <li><strong>GHunt (Google Gaia ID &amp; Maps Reviews):</strong> Set <code>GHUNT_CREDS_JSON</code> in Render Environment Variables using credentials from <code>ghunt login</code> (use a dedicated burner account).</li>
-          </ul>
+          <h2>Direct JSON API (Use Anywhere)</h2>
+          <p class="muted small" style="margin-bottom:10px;">Open CORS enabled. Call these endpoints directly from any browser, script, cURL, Postman, n8n, or app:</p>
+          <div class="kv-list">
+            <div class="kv-row"><span>GET Full JSON</span><span class="mono" id="apiGetFullUrl">https://behindthemail-api.onrender.com/api/lookup?email=rajendrakantha@gmail.com&amp;pretty=true</span></div>
+            <div class="kv-row"><span>GET Quick (~1.5s)</span><span class="mono" id="apiGetQuickUrl">https://behindthemail-api.onrender.com/api/lookup/quick?email=rajendrakantha@gmail.com</span></div>
+            <div class="kv-row"><span>GET SSE Stream</span><span class="mono" id="apiSseUrl">https://behindthemail-api.onrender.com/api/v1/lookup/stream?email=rajendrakantha@gmail.com</span></div>
+            <div class="kv-row"><span>Swagger Docs</span><span class="mono" id="apiDocsUrl">https://behindthemail-api.onrender.com/docs</span></div>
+          </div>
+          <div style="margin-top:14px; display:flex; gap:8px; flex-wrap:wrap;">
+            <button type="button" class="btn-secondary" id="copyCurlBtn">Copy cURL Command</button>
+            <a class="btn-secondary" style="text-decoration:none;" href="https://behindthemail-api.onrender.com/docs" target="_blank" rel="noopener">Open Swagger /docs</a>
+          </div>
           <div class="disclaimer-box">
-            <strong>Acceptable Use &amp; Non-FCRA Notice:</strong> BehindTheMail queries only publicly accessible signals and never notifies the target inbox.
+            <strong>Why Google Photo/Name Needs GHunt Creds:</strong> Google blocks unauthenticated scraping of Gmail photos/names. Run <code>ghunt login</code> with a burner Google account and paste the JSON above (or set <code>GHUNT_CREDS_JSON</code> in Render Environment Variables) to unlock full Google photos, names, Gaia IDs, and Maps Reviews.
           </div>
         </div>
       </div>
