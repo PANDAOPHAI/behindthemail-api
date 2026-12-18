@@ -573,8 +573,11 @@ async def check_adobe(client: httpx.AsyncClient, email: str) -> Dict[str, Any]:
     return {"source": "Adobe", "category": "Software", "found": False}
 
 
+_GHUNT_CREDS_CACHE: Dict[str, Any] = {}
+
+
 def _parse_ghunt_creds(raw_input: str):
-    """Build a GHuntCreds object from Base64 creds.m, GHunt JSON, or raw Cookie header/JSON."""
+    """Build (GHuntCreds, oauth_token) from Base64 creds.m, GHunt Companion JSON, or raw cookies."""
     from ghunt.objects.base import GHuntCreds
 
     s = raw_input.strip()
@@ -584,7 +587,7 @@ def _parse_ghunt_creds(raw_input: str):
     if s.startswith("{"):
         data = json.loads(s)
     else:
-        # 2. Try Base64-decoded JSON (creds.m format)
+        # 2. Try Base64-decoded JSON (creds.m / GHunt Companion format)
         try:
             padded = s + "=" * (-len(s) % 4)
             decoded = base64.b64decode(padded).decode("utf-8")
@@ -616,29 +619,59 @@ def _parse_ghunt_creds(raw_input: str):
     if isinstance(android, dict):
         creds.android.master_token = android.get("master_token") or ""
         creds.android.authorization_tokens = dict(android.get("authorization_tokens") or {})
+    oauth_token = str(data.get("oauth_token") or "").strip()
+    return creds, oauth_token
+
+
+async def _get_ready_ghunt_creds(client: httpx.AsyncClient, raw_input: str):
+    """Parse, exchange oauth_token -> master_token if needed, refresh cookies/OSIDs, and cache."""
+    from ghunt.helpers.auth import android_master_auth, check_and_gen, check_cookies
+
+    cache_key = hashlib.sha256(raw_input.strip().encode("utf-8")).hexdigest()[:16]
+    if cache_key in _GHUNT_CREDS_CACHE:
+        cached = _GHUNT_CREDS_CACHE[cache_key]
+        if await check_cookies(client, cached.cookies):
+            return cached
+
+    creds, oauth_token = _parse_ghunt_creds(raw_input)
+
+    if oauth_token and not creds.android.master_token:
+        try:
+            master_token, _, _, _ = await android_master_auth(client, oauth_token)
+            creds.android.master_token = master_token
+        except Exception:
+            # oauth_token may be expired; continue with cookies if still valid
+            pass
+
+    if creds.android.master_token:
+        try:
+            await check_and_gen(client, creds)
+        except Exception:
+            pass
+    elif not await check_cookies(client, creds.cookies):
+        raise ValueError("Google cookies are invalid/expired and no valid oauth_token/master_token succeeded.")
+
+    _GHUNT_CREDS_CACHE[cache_key] = creds
     return creds
 
 
 async def test_ghunt_credentials(raw_input: str) -> Dict[str, Any]:
     """Validate GHunt credentials against Google without raising."""
     try:
-        from ghunt.helpers.auth import check_and_gen, check_cookies
+        from ghunt.helpers.auth import check_cookies
     except ImportError:
         return {"ok": False, "error": "ghunt package is not installed on the server."}
 
     try:
-        creds = _parse_ghunt_creds(raw_input)
-        async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
+        async with httpx.AsyncClient(timeout=12.0, follow_redirects=True) as client:
+            creds = await _get_ready_ghunt_creds(client, raw_input)
             valid = await check_cookies(client, creds.cookies)
-            if not valid and creds.android.master_token:
-                await check_and_gen(client, creds)
-                valid = await check_cookies(client, creds.cookies)
             return {
                 "ok": bool(valid),
                 "has_cookies": bool(creds.cookies),
                 "has_osids": bool(creds.osids),
                 "has_master_token": bool(creds.android.master_token),
-                "message": "GHunt Google session is valid and active." if valid else "Google cookies appear expired or invalid. Re-run `ghunt login` on a burner account.",
+                "message": "GHunt Google session is valid and active." if valid else "Google cookies appear expired or invalid.",
             }
     except Exception as e:
         return {"ok": False, "error": f"{type(e).__name__}: {e}"}
@@ -650,12 +683,8 @@ async def check_ghunt_google(client: httpx.AsyncClient, email: str, ghunt_creds_
     if creds_env:
         try:
             from ghunt.apis.peoplepa import PeoplePaHttp
-            from ghunt.helpers.auth import check_and_gen, check_cookies
 
-            gh_creds = _parse_ghunt_creds(creds_env)
-            if not await check_cookies(client, gh_creds.cookies) and gh_creds.android.master_token:
-                await check_and_gen(client, gh_creds)
-
+            gh_creds = await _get_ready_ghunt_creds(client, creds_env)
             people_api = PeoplePaHttp(gh_creds)
             found, person = await people_api.people_lookup(client, email, params_template="max_details")
             if found and person:
