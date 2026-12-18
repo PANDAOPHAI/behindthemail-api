@@ -1,0 +1,406 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BehindTheMail — Reverse Email OSINT &amp; Digital Footprint Intelligence</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="bg-glow bg-glow-1"></div>
+  <div class="bg-glow bg-glow-2"></div>
+
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <a href="#lookup" class="brand" id="brandLink">
+        <span class="brand-icon">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <rect width="20" height="16" x="2" y="4" rx="2"/>
+            <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/>
+          </svg>
+        </span>
+        <span class="brand-text">BehindTheMail</span>
+        <span class="badge badge-accent">FULL OSINT</span>
+      </a>
+
+      <nav class="nav-links" id="mainNav">
+        <button class="nav-btn active" data-tab="lookup">Lookup</button>
+        <button class="nav-btn" data-tab="bulk">Bulk Search</button>
+        <button class="nav-btn" data-tab="history">History <span class="nav-count" id="historyCount">0</span></button>
+        <button class="nav-btn" data-tab="claim">Claim / Opt-Out</button>
+        <button class="nav-btn" data-tab="settings">API &amp; Settings</button>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container main-content">
+    <!-- TAB 1: SINGLE LOOKUP -->
+    <section id="tab-lookup" class="tab-panel active">
+      <div class="hero">
+        <div class="hero-pill">
+          <span class="pulse-dot"></span>
+          <span id="engineBadgeText">100% Passive &amp; Silent · Holehe 120+ + Microsoft + Google + Breaches</span>
+        </div>
+        <h1>Look up the digital footprint <span class="gradient-text">behind any email</span></h1>
+        <p class="hero-sub">
+          Live reverse email intelligence streamed as each source answers: public profiles, Holehe 120+ accounts, Microsoft/Teams, Google/GHunt, GitHub commits, domain &amp; website intel, and breach records.
+        </p>
+
+        <form id="lookupForm" class="search-box">
+          <div class="search-input-wrap">
+            <svg class="search-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>
+            </svg>
+            <input type="email" id="emailInput" placeholder="Enter any email address (e.g. satyan@microsoft.com)..." autocomplete="email" required />
+            <button type="submit" id="scanBtn" class="btn-primary">
+              <span class="btn-label">Search</span>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4">
+                <path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>
+              </svg>
+            </button>
+          </div>
+
+          <div class="search-controls">
+            <div class="mode-pills" role="group" aria-label="Scan mode">
+              <button type="button" class="mode-pill" data-mode="quick">Quick</button>
+              <button type="button" class="mode-pill active" data-mode="standard">Standard (Holehe + Profiles)</button>
+              <button type="button" class="mode-pill" data-mode="deep">Deep (All 120+ Sites + Pivots)</button>
+            </div>
+            <label class="toggle-check">
+              <input type="checkbox" id="normalizeGmailCheck" />
+              <span>Normalize Gmail dots &amp; <code>+tag</code></span>
+            </label>
+          </div>
+        </form>
+
+        <div class="sample-row">
+          <span class="muted">Try live:</span>
+          <button type="button" class="sample-chip" data-email="torvalds@linux-foundation.org">torvalds@linux-foundation.org</button>
+          <button type="button" class="sample-chip" data-email="satyan@microsoft.com">satyan@microsoft.com</button>
+          <button type="button" class="sample-chip" data-email="gvanrossum@gmail.com">gvanrossum@gmail.com</button>
+        </div>
+      </div>
+
+      <!-- LIVE STREAMING PROGRESS -->
+      <div id="liveProgressCard" class="card live-progress hidden">
+        <div class="live-header">
+          <div class="live-title-wrap">
+            <span class="spinner" id="scanSpinner"></span>
+            <div>
+              <h3 id="liveStatusTitle">Initializing OSINT engine...</h3>
+              <p class="muted small" id="liveStatusSub">Dispatching concurrent queries...</p>
+            </div>
+          </div>
+          <span class="mono small" id="liveTimer">0.0s</span>
+        </div>
+        <div class="progress-track">
+          <div class="progress-fill" id="liveProgressBar" style="width: 5%"></div>
+        </div>
+        <div class="stream-chips" id="streamChips"></div>
+      </div>
+
+      <!-- OPT-OUT NOTICE -->
+      <div id="optedOutBanner" class="card alert-card hidden">
+        <h3>Address Claimed &amp; Suppressed</h3>
+        <p id="optedOutText"></p>
+      </div>
+
+      <!-- RESULTS CONTAINER -->
+      <div id="resultsContainer" class="results-wrap hidden">
+        <!-- IDENTITY HERO -->
+        <div class="card identity-hero">
+          <div class="identity-left">
+            <div class="avatar-box" id="resultAvatarBox"><span>?</span></div>
+            <div class="identity-meta">
+              <div class="identity-name-row">
+                <h2 id="resultName">Unknown Identity</h2>
+                <span class="badge" id="resultProviderBadge">Provider</span>
+                <span class="badge badge-warn hidden" id="resultDisposableBadge">Disposable</span>
+                <span class="badge badge-info hidden" id="resultRoleBadge">Role Inbox</span>
+              </div>
+              <div class="identity-email mono" id="resultEmail"></div>
+              <p class="identity-bio" id="resultBio"></p>
+              <div class="identity-tags" id="resultMetaTags"></div>
+            </div>
+          </div>
+
+          <div class="identity-right">
+            <div class="gauge-card">
+              <svg class="gauge-svg" viewBox="0 0 100 100">
+                <circle class="gauge-bg" cx="50" cy="50" r="42" />
+                <circle class="gauge-fg" id="riskGaugeCircle" cx="50" cy="50" r="42" stroke-dasharray="264" stroke-dashoffset="264" />
+              </svg>
+              <div class="gauge-center">
+                <span class="gauge-value" id="riskScoreVal">0</span>
+                <span class="gauge-label">RISK</span>
+              </div>
+            </div>
+            <div class="score-details">
+              <div><span class="muted">Found:</span> <strong id="signalsCountLabel">0 accounts</strong></div>
+              <div><span class="muted">Active since:</span> <strong id="activeSinceLabel">—</strong></div>
+              <div><span class="muted">Latest activity:</span> <strong id="latestActivityLabel">—</strong></div>
+              <div><span class="muted">Breaches:</span> <strong id="breachesCountLabel">0</strong></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- AGGREGATED SUMMARY CARDS (BehindTheEmail style) -->
+        <div class="summary-cards-grid" id="summaryCardsGrid"></div>
+
+        <!-- ACTION TOOLBAR -->
+        <div class="toolbar">
+          <div class="result-subtabs" id="resultSubtabs">
+            <button class="subtab active" data-subtab="overview">Sources &amp; Profiles <span class="pill-cnt" id="tabSourcesCnt">0</span></button>
+            <button class="subtab" data-subtab="breaches">Breaches <span class="pill-cnt" id="tabBreachCnt">0</span></button>
+            <button class="subtab" data-subtab="dns">Domain &amp; Website</button>
+            <button class="subtab" data-subtab="pivots">Handle Pivots <span class="pill-cnt" id="tabPivotCnt">0</span></button>
+          </div>
+          <div class="export-actions">
+            <button type="button" class="btn-secondary" id="exportPdfBtn">PDF / Print</button>
+            <button type="button" class="btn-secondary" id="exportXlsxBtn">Excel (.xlsx)</button>
+            <button type="button" class="btn-secondary" id="exportCsvBtn">CSV</button>
+            <button type="button" class="btn-secondary" id="exportJsonBtn">JSON</button>
+          </div>
+        </div>
+
+        <!-- SUBTAB: SOURCES & PROFILES -->
+        <div id="subtab-overview" class="subtab-panel active">
+          <div class="card ai-brief-card">
+            <div class="card-head">
+              <h3>Intelligence Synthesis</h3>
+              <span class="badge badge-accent" id="synthesisModeBadge">Live Correlation</span>
+            </div>
+            <p class="brief-text" id="synthesisSummary"></p>
+            <div class="brief-grid">
+              <div>
+                <h4>Key Findings</h4>
+                <ul class="bullet-list" id="synthesisHighlights"></ul>
+              </div>
+              <div>
+                <h4>Security Recommendations</h4>
+                <ul class="bullet-list" id="synthesisRecommendations"></ul>
+              </div>
+            </div>
+          </div>
+
+          <!-- FILTER & VIEW BAR -->
+          <div class="filter-bar">
+            <input type="text" id="sourceSearchInput" placeholder="Find a source (e.g. Spotify, GitHub, Microsoft)..." />
+            <div class="cat-pills" id="categoryPills">
+              <button type="button" class="cat-pill active" data-cat="All">All</button>
+              <button type="button" class="cat-pill" data-cat="Work">Work</button>
+              <button type="button" class="cat-pill" data-cat="Social">Social</button>
+              <button type="button" class="cat-pill" data-cat="Developer">Developer</button>
+              <button type="button" class="cat-pill" data-cat="Software">Software</button>
+              <button type="button" class="cat-pill" data-cat="Shopping">Shopping</button>
+              <button type="button" class="cat-pill" data-cat="Entertainment">Entertainment</button>
+              <button type="button" class="cat-pill" data-cat="Domain">Domain</button>
+            </div>
+            <div class="view-toggle">
+              <button type="button" class="btn-secondary active" id="viewGridBtn">Grid</button>
+              <button type="button" class="btn-secondary" id="viewTableBtn">Table</button>
+            </div>
+          </div>
+
+          <div id="sourcesGridView" class="cards-grid"></div>
+          <div id="sourcesTableView" class="card table-wrap hidden">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Platform</th>
+                  <th>Category</th>
+                  <th>Name</th>
+                  <th>Username</th>
+                  <th>Location</th>
+                  <th>Joined</th>
+                  <th>Last Active</th>
+                  <th>Details</th>
+                </tr>
+              </thead>
+              <tbody id="sourcesTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- SUBTAB: BREACHES -->
+        <div id="subtab-breaches" class="subtab-panel">
+          <div class="card breach-summary-card" id="breachSummaryBanner"></div>
+          <div class="breach-list" id="breachList"></div>
+        </div>
+
+        <!-- SUBTAB: DOMAIN & WEBSITE -->
+        <div id="subtab-dns" class="subtab-panel">
+          <div class="two-col-grid">
+            <div class="card">
+              <h3>Email Service &amp; Pattern</h3>
+              <div class="kv-list" id="anatomyKvList"></div>
+              <div id="gmailVariantsBox" class="variants-box hidden">
+                <h4>Gmail Alias / Dot Permutations (click to scan)</h4>
+                <div class="variant-chips" id="gmailVariantsChips"></div>
+              </div>
+            </div>
+            <div class="card">
+              <h3>DNS, MX &amp; Authentication Posture</h3>
+              <div class="kv-list" id="dnsKvList"></div>
+              <div class="mx-table-wrap">
+                <h4>MX Routing Priority</h4>
+                <div id="mxList" class="mx-list"></div>
+              </div>
+            </div>
+          </div>
+          <div id="websitePreviewCard" class="card hidden"></div>
+        </div>
+
+        <!-- SUBTAB: HANDLE PIVOTS -->
+        <div id="subtab-pivots" class="subtab-panel">
+          <div class="card info-strip">
+            <span>Correlating handles derived from profile usernames &amp; email local-part across public networks:</span>
+            <strong class="mono" id="pivotedHandlesText"></strong>
+          </div>
+          <div class="cards-grid" id="pivotsGrid"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: BULK SEARCH -->
+    <section id="tab-bulk" class="tab-panel">
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <h2>Bulk Email Investigation</h2>
+            <p class="muted">Paste up to 25 email addresses (one per line or comma-separated) to run queued enrichment.</p>
+          </div>
+          <button type="button" class="btn-secondary" id="exportBulkCsvBtn" disabled>Export Bulk CSV</button>
+        </div>
+        <textarea id="bulkInput" rows="5" placeholder="satyan@microsoft.com&#10;torvalds@linux-foundation.org"></textarea>
+        <div class="bulk-actions">
+          <button type="button" class="btn-primary" id="runBulkBtn">Start Bulk Scan</button>
+          <span class="muted small" id="bulkStatusText">Idle</span>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Email</th>
+                <th>Provider / MX</th>
+                <th>Identity</th>
+                <th>Accounts</th>
+                <th>Breaches</th>
+                <th>Risk</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody id="bulkTableBody">
+              <tr><td colspan="7" class="muted center">No bulk results yet.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: HISTORY -->
+    <section id="tab-history" class="tab-panel">
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <h2>Saved Lookup History</h2>
+            <p class="muted">Stored locally in your browser.</p>
+          </div>
+          <div class="history-tools">
+            <input type="text" id="historyFilterInput" placeholder="Filter by email or name..." />
+            <button type="button" class="btn-secondary" id="clearHistoryBtn">Clear All</button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Email</th>
+                <th>Identity</th>
+                <th>Accounts</th>
+                <th>Breaches</th>
+                <th>Risk</th>
+                <th>Scanned</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="historyTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 4: CLAIM / OPT-OUT -->
+    <section id="tab-claim" class="tab-panel">
+      <div class="card narrow-card">
+        <h2>Claim &amp; Privacy Opt-Out</h2>
+        <p class="muted">Suppress an email address from being displayed in lookups on this browser.</p>
+        <form id="claimForm" class="stack-form">
+          <label>
+            <span>Email Address</span>
+            <input type="email" id="claimEmailInput" placeholder="yourname@domain.com" required />
+          </label>
+          <label>
+            <span>Reason (optional)</span>
+            <input type="text" id="claimReasonInput" placeholder="Personal privacy opt-out" />
+          </label>
+          <button type="submit" class="btn-primary">Suppress Email Address</button>
+        </form>
+        <div class="optout-list-wrap">
+          <h3>Currently Opted-Out Addresses</h3>
+          <div id="optOutList" class="optout-list"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 5: API & SETTINGS -->
+    <section id="tab-settings" class="tab-panel">
+      <div class="two-col-grid">
+        <div class="card">
+          <h2>OSINT Backend &amp; AI Keys</h2>
+          <p class="muted">Connects to the Render.com Holehe + GHunt + FastAPI backend for full 120+ site checks.</p>
+          <form id="settingsForm" class="stack-form">
+            <label>
+              <span>OSINT Backend URL (Render.com FastAPI + Holehe + GHunt)</span>
+              <input type="url" id="backendUrlInput" placeholder="https://behindthemail-api.onrender.com" />
+            </label>
+            <label>
+              <span>Gemini API Key (optional, enables LLM-authored intelligence briefs)</span>
+              <input type="password" id="geminiKeyInput" placeholder="AIza..." />
+            </label>
+            <div style="display:flex; gap:10px; align-items:center;">
+              <button type="submit" class="btn-primary">Save Settings</button>
+              <button type="button" class="btn-secondary" id="testBackendBtn">Test Backend</button>
+            </div>
+            <span class="small" id="settingsSavedMsg"></span>
+          </form>
+        </div>
+
+        <div class="card">
+          <h2>GHunt &amp; Holehe Engine Notes</h2>
+          <ul class="bullet-list">
+            <li><strong>Holehe (120+ Sites):</strong> Runs passively on the Render.com FastAPI backend across Dropbox, Spotify, Amazon, WordPress, Adobe, Twitter/X, Instagram, Discord, etc.</li>
+            <li><strong>Microsoft / Teams:</strong> Live `GetCredentialType` lookup reveals Personal vs Work/M365, tenant branding, and SSO posture.</li>
+            <li><strong>GHunt (Google Gaia ID &amp; Maps Reviews):</strong> Set <code>GHUNT_CREDS_JSON</code> in Render Environment Variables using credentials from <code>ghunt login</code> (use a dedicated burner account).</li>
+          </ul>
+          <div class="disclaimer-box">
+            <strong>Acceptable Use &amp; Non-FCRA Notice:</strong> BehindTheMail queries only publicly accessible signals and never notifies the target inbox.
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <span>BehindTheMail · Full-Stack Email OSINT</span>
+      <span class="muted small">Hosted on Hugging Face Spaces + Render.com Python OSINT Engine</span>
+    </div>
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>
