@@ -623,33 +623,47 @@ def _parse_ghunt_creds(raw_input: str):
     return creds, oauth_token
 
 
-async def _get_ready_ghunt_creds(client: httpx.AsyncClient, raw_input: str):
-    """Parse, exchange oauth_token -> master_token if needed, refresh cookies/OSIDs, and cache."""
-    from ghunt.helpers.auth import android_master_auth, check_and_gen, check_cookies
+async def _get_ready_ghunt_creds(gh_client: httpx.AsyncClient, raw_input: str):
+    """Parse, exchange oauth_token -> master_token if needed, refresh cookies/OSIDs, and cache.
+    IMPORTANT: gh_client MUST have follow_redirects=False (default) because ghunt's check_cookies checks HTTP 302.
+    """
+    from ghunt.helpers.auth import android_master_auth, check_and_gen, check_cookies, gen_osids
 
     cache_key = hashlib.sha256(raw_input.strip().encode("utf-8")).hexdigest()[:16]
     if cache_key in _GHUNT_CREDS_CACHE:
         cached = _GHUNT_CREDS_CACHE[cache_key]
-        if await check_cookies(client, cached.cookies):
+        if await check_cookies(gh_client, cached.cookies):
             return cached
 
     creds, oauth_token = _parse_ghunt_creds(raw_input)
+    master_err = None
 
     if oauth_token and not creds.android.master_token:
         try:
-            master_token, _, _, _ = await android_master_auth(client, oauth_token)
+            master_token, _, _, _ = await android_master_auth(gh_client, oauth_token)
             creds.android.master_token = master_token
-        except Exception:
-            # oauth_token may be expired; continue with cookies if still valid
-            pass
+        except Exception as e:
+            master_err = f"{type(e).__name__}: {e}"
 
     if creds.android.master_token:
         try:
-            await check_and_gen(client, creds)
+            await check_and_gen(gh_client, creds)
+        except Exception as e:
+            master_err = f"{type(e).__name__}: {e}"
+
+    cookies_ok = await check_cookies(gh_client, creds.cookies)
+    if cookies_ok and not creds.osids:
+        try:
+            osid_dict = await gen_osids(gh_client, creds.cookies, ["contacts"])
+            if isinstance(osid_dict, dict):
+                creds.osids.update(osid_dict)
         except Exception:
             pass
-    elif not await check_cookies(client, creds.cookies):
-        raise ValueError("Google cookies are invalid/expired and no valid oauth_token/master_token succeeded.")
+
+    if not cookies_ok:
+        raise ValueError(
+            f"Google cookies invalid/expired ({master_err or 'CheckCookie returned false'})."
+        )
 
     _GHUNT_CREDS_CACHE[cache_key] = creds
     return creds
@@ -663,12 +677,13 @@ async def test_ghunt_credentials(raw_input: str) -> Dict[str, Any]:
         return {"ok": False, "error": "ghunt package is not installed on the server."}
 
     try:
-        async with httpx.AsyncClient(timeout=12.0, follow_redirects=True) as client:
-            creds = await _get_ready_ghunt_creds(client, raw_input)
-            valid = await check_cookies(client, creds.cookies)
+        # Must use default follow_redirects=False for ghunt check_cookies / gen_osids
+        async with httpx.AsyncClient(timeout=12.0) as gh_client:
+            creds = await _get_ready_ghunt_creds(gh_client, raw_input)
+            valid = await check_cookies(gh_client, creds.cookies)
             loaded = bool(creds.are_creds_loaded())
             upgraded_b64 = None
-            if creds.android.master_token:
+            if creds.android.master_token or (valid and creds.osids):
                 payload = {
                     "cookies": creds.cookies,
                     "osids": creds.osids,
@@ -678,17 +693,18 @@ async def test_ghunt_credentials(raw_input: str) -> Dict[str, Any]:
                     },
                 }
                 upgraded_b64 = base64.b64encode(json.dumps(payload).encode("utf-8")).decode("utf-8")
-            ok = bool(valid and loaded)
+            ok = bool(valid and (loaded or creds.android.master_token or creds.osids))
             return {
                 "ok": ok,
                 "has_cookies": bool(creds.cookies),
                 "has_osids": bool(creds.osids),
                 "has_master_token": bool(creds.android.master_token),
+                "are_creds_loaded": loaded,
                 "upgraded_creds_m": upgraded_b64,
                 "message": (
-                    "GHunt Master Token & session active! Upgraded creds.m placed in box — save & also set GHUNT_CREDS_JSON on Render."
+                    "GHunt Google session active! Upgraded creds placed in box — click Save Settings."
                     if ok
-                    else "Session incomplete (oauth_token likely expired before exchange). Export a fresh one from GHunt Companion and click Test immediately."
+                    else f"Cookies valid={valid}, master_token={bool(creds.android.master_token)}, osids={bool(creds.osids)}."
                 ),
             }
     except Exception as e:
@@ -702,9 +718,11 @@ async def check_ghunt_google(client: httpx.AsyncClient, email: str, ghunt_creds_
         try:
             from ghunt.apis.peoplepa import PeoplePaHttp
 
-            gh_creds = await _get_ready_ghunt_creds(client, creds_env)
-            people_api = PeoplePaHttp(gh_creds)
-            found, person = await people_api.people_lookup(client, email, params_template="max_details")
+            # GHunt requires follow_redirects=False (default httpx.AsyncClient)
+            async with httpx.AsyncClient(timeout=12.0) as gh_client:
+                gh_creds = await _get_ready_ghunt_creds(gh_client, creds_env)
+                people_api = PeoplePaHttp(gh_creds)
+                found, person = await people_api.people_lookup(gh_client, email, params_template="max_details")
             if found and person:
                 gaia_id = getattr(person, "personId", None)
                 names = getattr(person, "names", None) or {}
