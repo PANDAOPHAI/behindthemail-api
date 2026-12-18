@@ -397,9 +397,9 @@ async def check_github(client: httpx.AsyncClient, email: str) -> Dict[str, Any]:
     commit_repos: List[str] = []
 
     try:
-        r_u = await client.get("https://api.github.com/search/users", params={"q": f"{email} in:email"}, headers=headers, timeout=6.0)
+        r_u = await client.get("https://api.github.com/search/users", params={"q": f"{email} in:email type:user"}, headers=headers, timeout=6.0)
         if r_u.status_code == 200:
-            items = r_u.json().get("items") or []
+            items = [it for it in (r_u.json().get("items") or []) if it.get("type") == "User"]
             if items:
                 login = items[0].get("login")
 
