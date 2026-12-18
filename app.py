@@ -4,7 +4,7 @@ import io
 import json
 import os
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Literal, Optional
 
 import openpyxl
 from fastapi import FastAPI, Header, HTTPException, Query
@@ -73,6 +73,7 @@ async def health() -> Dict[str, Any]:
         "ghunt_configured": bool(os.getenv("GHUNT_CREDS_JSON", "").strip()),
         "gemini_configured": bool(os.getenv("GEMINI_API_KEY", "").strip()),
         "endpoints": {
+            "path_json_get": "/api/{mode}/{email} (mode: quick | standard | deep)",
             "direct_json_get": "/api/lookup?email=user@example.com&mode=standard",
             "quick_json_get": "/api/lookup/quick?email=user@example.com",
             "json_post": "/api/v1/lookup",
@@ -121,6 +122,28 @@ async def lookup_quick_get(
         gemini_key=x_gemini_key,
         ghunt_creds=x_ghunt_creds,
     )
+
+
+@app.get("/api/{mode}/{email}")
+async def lookup_by_mode_path(
+    mode: Literal["quick", "standard", "deep"],
+    email: str,
+    normalize_gmail: bool = Query(default=False, description="Normalize Gmail dots and +tag"),
+    pretty: bool = Query(default=False, description="Pretty-print JSON output"),
+    x_gemini_key: Optional[str] = Header(default=None),
+    x_ghunt_creds: Optional[str] = Header(default=None),
+):
+    """Direct path-based GET JSON endpoint: /api/quick/{email}, /api/standard/{email}, /api/deep/{email}."""
+    data = await _run_sync_lookup(
+        email=email,
+        mode=mode,
+        normalize_gmail=normalize_gmail,
+        gemini_key=x_gemini_key,
+        ghunt_creds=x_ghunt_creds,
+    )
+    if pretty:
+        return Response(content=json.dumps(data, indent=2, ensure_ascii=False), media_type="application/json")
+    return data
 
 
 @app.get("/api/v1/lookup/stream")

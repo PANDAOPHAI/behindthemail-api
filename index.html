@@ -388,8 +388,9 @@
           <h2>Direct JSON API (Use Anywhere)</h2>
           <p class="muted small" style="margin-bottom:10px;">Open CORS enabled. Call these endpoints directly from any browser, script, cURL, Postman, n8n, or app:</p>
           <div class="kv-list">
+            <div class="kv-row"><span>GET Path API</span><span class="mono">https://behindthemail-api.onrender.com/api/{quick|standard|deep}/{email}</span></div>
             <div class="kv-row"><span>GET Full JSON</span><span class="mono" id="apiGetFullUrl">https://behindthemail-api.onrender.com/api/lookup?email=rajendrakantha@gmail.com&amp;pretty=true</span></div>
-            <div class="kv-row"><span>GET Quick (~1.5s)</span><span class="mono" id="apiGetQuickUrl">https://behindthemail-api.onrender.com/api/lookup/quick?email=rajendrakantha@gmail.com</span></div>
+            <div class="kv-row"><span>GET Quick (~1.5s)</span><span class="mono" id="apiGetQuickUrl">https://behindthemail-api.onrender.com/api/quick/rajendrakantha@gmail.com</span></div>
             <div class="kv-row"><span>GET SSE Stream</span><span class="mono" id="apiSseUrl">https://behindthemail-api.onrender.com/api/v1/lookup/stream?email=rajendrakantha@gmail.com</span></div>
             <div class="kv-row"><span>Swagger Docs</span><span class="mono" id="apiDocsUrl">https://behindthemail-api.onrender.com/docs</span></div>
           </div>
