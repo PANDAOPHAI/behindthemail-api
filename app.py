@@ -12,7 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, ORJSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
-from osint_engine import stream_investigation
+from osint_engine import stream_investigation, test_ghunt_credentials
 
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -61,6 +61,15 @@ async def _run_sync_lookup(
         if ev["event"] == "complete":
             final_data = ev["data"]
     return final_data
+
+
+class GhuntTestBody(BaseModel):
+    creds: str = Field(..., min_length=10)
+
+
+@app.post("/api/v1/ghunt/test")
+async def ghunt_test(body: GhuntTestBody):
+    return await test_ghunt_credentials(body.creds)
 
 
 @app.get("/api/v1/health")

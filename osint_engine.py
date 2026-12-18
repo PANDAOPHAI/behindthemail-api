@@ -573,58 +573,150 @@ async def check_adobe(client: httpx.AsyncClient, email: str) -> Dict[str, Any]:
     return {"source": "Adobe", "category": "Software", "found": False}
 
 
+def _parse_ghunt_creds(raw_input: str):
+    """Build a GHuntCreds object from Base64 creds.m, GHunt JSON, or raw Cookie header/JSON."""
+    from ghunt.objects.base import GHuntCreds
+
+    s = raw_input.strip()
+    data: Optional[Dict[str, Any]] = None
+
+    # 1. Try JSON directly
+    if s.startswith("{"):
+        data = json.loads(s)
+    else:
+        # 2. Try Base64-decoded JSON (creds.m format)
+        try:
+            padded = s + "=" * (-len(s) % 4)
+            decoded = base64.b64decode(padded).decode("utf-8")
+            if decoded.strip().startswith("{"):
+                data = json.loads(decoded)
+        except Exception:
+            pass
+
+    # 3. Try raw Cookie header string ("SID=...; SAPISID=...; ...")
+    if data is None and "=" in s and (";" in s or "SAPISID" in s or "SID" in s):
+        cookies = {}
+        for part in s.split(";"):
+            if "=" in part:
+                k, v = part.strip().split("=", 1)
+                cookies[k.strip()] = v.strip()
+        data = {"cookies": cookies, "osids": {}, "android": {}}
+
+    if not isinstance(data, dict):
+        raise ValueError("Unrecognized GHunt credential format (expected creds.m base64, GHunt JSON, or cookies).")
+
+    # Normalize flat cookie dict {"SID": ..., "SAPISID": ...} into GHunt schema
+    if "cookies" not in data and any(k in data for k in ("SAPISID", "SID", "__Secure-1PSID", "__Secure-3PSID")):
+        data = {"cookies": data, "osids": {}, "android": {}}
+
+    creds = GHuntCreds(creds_path=os.path.join(tempfile.gettempdir(), "btm_ghunt_creds.m"))
+    creds.cookies = dict(data.get("cookies") or {})
+    creds.osids = dict(data.get("osids") or {})
+    android = data.get("android") or {}
+    if isinstance(android, dict):
+        creds.android.master_token = android.get("master_token") or ""
+        creds.android.authorization_tokens = dict(android.get("authorization_tokens") or {})
+    return creds
+
+
+async def test_ghunt_credentials(raw_input: str) -> Dict[str, Any]:
+    """Validate GHunt credentials against Google without raising."""
+    try:
+        from ghunt.helpers.auth import check_and_gen, check_cookies
+    except ImportError:
+        return {"ok": False, "error": "ghunt package is not installed on the server."}
+
+    try:
+        creds = _parse_ghunt_creds(raw_input)
+        async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
+            valid = await check_cookies(client, creds.cookies)
+            if not valid and creds.android.master_token:
+                await check_and_gen(client, creds)
+                valid = await check_cookies(client, creds.cookies)
+            return {
+                "ok": bool(valid),
+                "has_cookies": bool(creds.cookies),
+                "has_osids": bool(creds.osids),
+                "has_master_token": bool(creds.android.master_token),
+                "message": "GHunt Google session is valid and active." if valid else "Google cookies appear expired or invalid. Re-run `ghunt login` on a burner account.",
+            }
+    except Exception as e:
+        return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+
+
 async def check_ghunt_google(client: httpx.AsyncClient, email: str, ghunt_creds_override: Optional[str] = None) -> Dict[str, Any]:
-    """Use GHunt PeoplePaHttp if GHUNT_CREDS_JSON is configured; otherwise fallback to Holehe/gxlu."""
+    """Use GHunt PeoplePaHttp if GHUNT_CREDS_JSON is configured; otherwise fallback to Holehe/Gmail."""
     creds_env = (ghunt_creds_override or os.getenv("GHUNT_CREDS_JSON", "")).strip()
     if creds_env:
         try:
             from ghunt.apis.peoplepa import PeoplePaHttp
-            from ghunt.objects.base import GHuntCreds
+            from ghunt.helpers.auth import check_and_gen, check_cookies
 
-            raw_json = creds_env
-            if not creds_env.startswith("{"):
-                raw_json = base64.b64decode(creds_env).decode("utf-8")
+            gh_creds = _parse_ghunt_creds(creds_env)
+            if not await check_cookies(client, gh_creds.cookies) and gh_creds.android.master_token:
+                await check_and_gen(client, gh_creds)
 
-            with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as tmp:
-                tmp.write(raw_json)
-                tmp_path = tmp.name
+            people_api = PeoplePaHttp(gh_creds)
+            found, person = await people_api.people_lookup(client, email, params_template="max_details")
+            if found and person:
+                gaia_id = getattr(person, "personId", None)
+                names = getattr(person, "names", None) or {}
+                photos = getattr(person, "profilePhotos", None) or {}
+                covers = getattr(person, "coverPhotos", None) or {}
+                apps = getattr(person, "inAppReachability", None) or {}
+                source_ids = getattr(person, "sourceIds", None) or {}
 
-            try:
-                gh_creds = GHuntCreds(creds_path=tmp_path)
-                gh_creds.load_creds(silent=True)
-                people_api = PeoplePaHttp(gh_creds)
-                found, person = await people_api.people_lookup(client, email, params_template="max_details")
-                if found and person:
-                    gaia_id = getattr(person, "personId", None)
-                    names = getattr(person, "names", None) or {}
-                    photos = getattr(person, "profilePhotos", None) or {}
-                    display_name = next(iter(names.values())).fullname if names else None
-                    photo_url = next(iter(photos.values())).url if photos else None
-                    last_updated = None
-                    meta = getattr(person, "sourceIds", None)
-                    if meta and hasattr(list(meta.values())[0], "lastUpdated"):
-                        last_updated = str(list(meta.values())[0].lastUpdated)[:10]
-                    return {
-                        "source": "Google (GHunt)",
-                        "category": "Social",
-                        "found": True,
-                        "url": f"https://www.google.com/maps/contrib/{gaia_id}/reviews" if gaia_id else None,
-                        "displayName": display_name,
-                        "avatar": photo_url,
-                        "lastActive": last_updated,
-                        "extra": {
-                            "gaiaId": gaia_id,
-                            "mapsReviews": f"https://www.google.com/maps/contrib/{gaia_id}/reviews" if gaia_id else None,
-                            "engine": "GHunt Authenticated",
-                        },
-                    }
-            finally:
-                try:
-                    os.unlink(tmp_path)
-                except OSError:
-                    pass
-        except Exception:
-            pass
+                display_name = None
+                for nv in names.values():
+                    if getattr(nv, "fullname", None):
+                        display_name = nv.fullname
+                        break
+
+                photo_url = None
+                for pv in photos.values():
+                    if getattr(pv, "url", None) and not getattr(pv, "isDefault", False):
+                        photo_url = pv.url
+                        break
+                if not photo_url and photos:
+                    first_p = next(iter(photos.values()))
+                    photo_url = getattr(first_p, "url", None)
+
+                cover_url = None
+                for cv in covers.values():
+                    if getattr(cv, "url", None) and not getattr(cv, "isDefault", False):
+                        cover_url = cv.url
+                        break
+
+                last_updated = None
+                for sv in source_ids.values():
+                    lu = getattr(sv, "lastUpdated", None)
+                    if lu:
+                        last_updated = str(lu)[:10]
+                        break
+
+                active_apps = [str(k) for k in apps.keys()] if isinstance(apps, dict) else []
+                return {
+                    "source": "Google (GHunt)",
+                    "category": "Social",
+                    "found": True,
+                    "url": f"https://www.google.com/maps/contrib/{gaia_id}/reviews" if gaia_id else None,
+                    "displayName": display_name,
+                    "avatar": photo_url,
+                    "lastActive": last_updated,
+                    "extra": {
+                        "gaiaId": gaia_id,
+                        "mapsReviews": f"https://www.google.com/maps/contrib/{gaia_id}/reviews" if gaia_id else None,
+                        "bannerUrl": cover_url,
+                        "googleApps": active_apps[:8] if active_apps else None,
+                        "engine": "GHunt Authenticated",
+                    },
+                }
+        except Exception as e:
+            ghunt_err = f"{type(e).__name__}: {e}"
+        else:
+            ghunt_err = None
+    else:
+        ghunt_err = None
 
     # Passive fallback via Holehe Google module + Gmail domain signal
     try:
@@ -644,16 +736,19 @@ async def check_ghunt_google(client: httpx.AsyncClient, email: str, ghunt_creds_
     except Exception:
         pass
     if email.lower().endswith(("@gmail.com", "@googlemail.com")):
+        extra = {
+            "accountStatus": "Gmail Domain Active (GHunt Creds Required for Photo/Name)",
+            "note": "Set GHUNT_CREDS_JSON in Render Env or API & Settings to fetch Google photo, name & Last Active",
+        }
+        if ghunt_err:
+            extra["ghuntError"] = ghunt_err
         return {
             "source": "Google",
             "category": "Social",
             "found": True,
-            "extra": {
-                "accountStatus": "Gmail Domain Active (GHunt Creds Required for Photo/Name)",
-                "note": "Set GHUNT_CREDS_JSON in Render Env or API & Settings to fetch Google photo, name & Last Active",
-            },
+            "extra": extra,
         }
-    return {"source": "Google", "category": "Social", "found": False}
+    return {"source": "Google", "category": "Social", "found": False, "extra": {"ghuntError": ghunt_err} if ghunt_err else {}}
 
 
 async def check_duolingo(client: httpx.AsyncClient, email: str) -> Dict[str, Any]:

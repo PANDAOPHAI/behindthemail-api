@@ -737,6 +737,26 @@ document.addEventListener("DOMContentLoaded", () => {
       msg.style.color = "#fca5a5";
     }
   });
+  document.getElementById("testGhuntBtn").addEventListener("click", async () => {
+    const msg = document.getElementById("settingsSavedMsg");
+    const url = (document.getElementById("backendUrlInput").value.trim() || getBackendBase() || "https://behindthemail-api.onrender.com").replace(/\/+$/, "");
+    const creds = document.getElementById("ghuntCredsInput").value.trim();
+    if (!creds) { msg.textContent = "Paste GHunt creds.m base64, JSON, or Google cookies first."; msg.style.color = "#fcd34d"; return; }
+    msg.textContent = "Testing GHunt session with Google...";
+    try {
+      const r = await fetch(`${url}/api/v1/ghunt/test`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ creds })
+      });
+      const d = await r.json();
+      msg.textContent = d.ok ? d.message : (d.message || d.error || "GHunt session invalid.");
+      msg.style.color = d.ok ? "#6ee7b7" : "#fca5a5";
+    } catch (e) {
+      msg.textContent = `GHunt test failed: ${e.message}`;
+      msg.style.color = "#fca5a5";
+    }
+  });
 
   renderHistory();
   renderOptOuts();

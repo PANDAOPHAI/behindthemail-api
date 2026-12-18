@@ -376,9 +376,10 @@
               <span>GHunt Creds JSON or Base64 (optional — unlocks Google Profile Photo, Name, Gaia ID &amp; Maps Reviews)</span>
               <textarea id="ghuntCredsInput" rows="3" placeholder="Paste ghunt creds.json or base64 (or set GHUNT_CREDS_JSON in Render Env)"></textarea>
             </label>
-            <div style="display:flex; gap:10px; align-items:center;">
+            <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
               <button type="submit" class="btn-primary">Save Settings</button>
               <button type="button" class="btn-secondary" id="testBackendBtn">Test Backend</button>
+              <button type="button" class="btn-secondary" id="testGhuntBtn">Test GHunt Creds</button>
             </div>
             <span class="small" id="settingsSavedMsg"></span>
           </form>
